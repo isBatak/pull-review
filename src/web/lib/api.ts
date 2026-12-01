@@ -22,8 +22,9 @@ import type {
   Note,
 } from '../../shared/types'
 
+import type { AgentTrace, FindingRating, ReplayInput, ReplayState, RunRecord, RunSummary, SourceStats } from '../../shared/agentic-review'
 import type { ChatPromptView, ChatSendInput, ChatState } from '../../shared/chat'
-import type { FindingStatus, ReviewRunInput, ReviewRunState } from '../../shared/claude-review'
+import type { FindingStatus, ReviewKind, ReviewRunInput, ReviewRunState } from '../../shared/claude-review'
 import type { CommitPlan, CommitPlanInput, CommitResult, PlannedCommit } from '../../shared/commit-plan'
 import type { LocalChanges } from '../../shared/local-changes'
 import type { ConflictSide, HotfixCommit, HotfixInput, HotfixPlan, HotfixProgress, HotfixStepId, PickConflictFile } from '../../shared/hotfix'
@@ -80,6 +81,10 @@ export interface MrListParams {
   authorIds?: number[]
   reviewerId?: number
   search?: string
+}
+
+function reviewPath(kind: ReviewKind) {
+  return kind === 'agentic' ? '/mr/agentic-review' : '/mr/review'
 }
 
 export const api = {
@@ -149,11 +154,18 @@ export const api = {
   chatSent: (ref: MrRef, messageId: string) => call<ChatPromptView>(ref, '/mr/chat/sent', { query: { messageId } }),
   chatStop: (ref: MrRef) => call<ChatState>(ref, '/mr/chat/stop', { method: 'POST' }),
   chatReset: (ref: MrRef) => call<ChatState>(ref, '/mr/chat/reset', { method: 'POST' }),
-  reviewState: (ref: MrRef, since: number, wait: number) => call<ReviewRunState>(ref, '/mr/review/state', { query: { since: String(since), wait: String(wait) } }),
-  runReview: (ref: MrRef, input: ReviewRunInput) => call<ReviewRunState>(ref, '/mr/review/run', { method: 'POST', body: input }),
-  stopReview: (ref: MrRef) => call<ReviewRunState>(ref, '/mr/review/stop', { method: 'POST' }),
-  setFindingStatus: (ref: MrRef, ids: string[], status: FindingStatus) => call<ReviewRunState>(ref, '/mr/review/findings', { method: 'POST', body: { ids, status } }),
-  setFindingDraft: (ref: MrRef, id: string, draft: string | null) => call<ReviewRunState>(ref, '/mr/review/findings/draft', { method: 'POST', body: { id, draft } }),
+  reviewState: (kind: ReviewKind, ref: MrRef, since: number, wait: number) => call<ReviewRunState>(ref, `${reviewPath(kind)}/state`, { query: { since: String(since), wait: String(wait) } }),
+  runReview: (kind: ReviewKind, ref: MrRef, input: ReviewRunInput) => call<ReviewRunState>(ref, `${reviewPath(kind)}/run`, { method: 'POST', body: input }),
+  stopReview: (kind: ReviewKind, ref: MrRef) => call<ReviewRunState>(ref, `${reviewPath(kind)}/stop`, { method: 'POST' }),
+  setFindingStatus: (kind: ReviewKind, ref: MrRef, ids: string[], status: FindingStatus) => call<ReviewRunState>(ref, `${reviewPath(kind)}/findings`, { method: 'POST', body: { ids, status } }),
+  setFindingDraft: (kind: ReviewKind, ref: MrRef, id: string, draft: string | null) => call<ReviewRunState>(ref, `${reviewPath(kind)}/findings/draft`, { method: 'POST', body: { id, draft } }),
+  setFindingRating: (kind: ReviewKind, ref: MrRef, ids: string[], rating: FindingRating | null) => call<ReviewRunState>(ref, `${reviewPath(kind)}/findings/rating`, { method: 'POST', body: { ids, rating } }),
+  reviewRuns: (kind: ReviewKind, ref: MrRef) => call<RunSummary[]>(ref, `${reviewPath(kind)}/runs`),
+  reviewRun: (kind: ReviewKind, ref: MrRef, runId: string) => call<RunRecord>(ref, `${reviewPath(kind)}/runs/${encodeURIComponent(runId)}`),
+  reviewStats: (kind: ReviewKind, ref: MrRef) => call<SourceStats[]>(ref, `${reviewPath(kind)}/stats`),
+  agentTrace: (ref: MrRef, runId: string, label: string) => call<AgentTrace>(ref, `/mr/agentic-review/runs/${encodeURIComponent(runId)}/agent`, { query: { label } }),
+  replayAgent: (ref: MrRef, runId: string, input: ReplayInput) => call<ReplayState>(ref, `/mr/agentic-review/runs/${encodeURIComponent(runId)}/replay`, { method: 'POST', body: input }),
+  replayState: (ref: MrRef, runId: string, replayId: string) => call<ReplayState>(ref, `/mr/agentic-review/runs/${encodeURIComponent(runId)}/replays/${encodeURIComponent(replayId)}`),
   mergeRequest: (ref: MrRef) => call<MrPayload>(ref, '/mr'),
   discussions: (ref: MrRef) => call<Discussion[]>(ref, '/mr/discussions'),
   approvals: (ref: MrRef) => call<Approvals>(ref, '/mr/approvals'),

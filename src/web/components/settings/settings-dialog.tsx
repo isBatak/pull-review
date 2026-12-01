@@ -10,6 +10,7 @@ import { api } from '../../lib/api'
 import { teamStyle } from '../../lib/mr-display'
 import { createTeamId, parseProjectInput, TEAM_COLORS } from '../../lib/settings'
 import { formatZoom, useZoom, ZOOM_LEVELS } from '../../lib/zoom'
+import { tabList, tabTrigger } from '../ui/tabs'
 import { Avatar } from '../ui/avatar'
 import { Button, IconButton } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
@@ -19,6 +20,7 @@ import { BackupTab } from './backup-tab'
 import { BundleTab } from './bundle-tab'
 import { CategoriesTab } from './categories-tab'
 import { EditorSetting } from './editor-setting'
+import { ExperimentalTab } from './experimental-tab'
 import { LocalRepos } from './local-repos'
 import { ReleasesTab } from './releases-tab'
 
@@ -40,19 +42,6 @@ const input = css({
 const fieldLabel = css({ display: 'block', fontSize: 'xs', fontWeight: 'semibold', mb: '1.5' })
 const fieldHint = css({ fontSize: 'xs', color: 'fg.subtle', mt: '1.5' })
 
-const tabTrigger = css({
-  h: '9',
-  px: '1',
-  mr: '4',
-  fontSize: 'sm',
-  fontWeight: 'medium',
-  color: 'fg.muted',
-  borderBottomWidth: '2px',
-  borderColor: 'transparent',
-  cursor: 'pointer',
-  _selected: { color: 'fg.default', borderColor: 'accent.default' },
-})
-
 const tabPanel = css({ flex: '1', minH: '0', overflowY: 'auto', px: '6', pt: '5', pb: '6' })
 
 interface SettingsDialogProps {
@@ -60,7 +49,7 @@ interface SettingsDialogProps {
   onOpenChange: (open: boolean) => void
   settings: AppSettings
   onChange: (patch: Partial<AppSettings>) => void
-  initialTab?: 'general' | 'teams' | 'categories' | 'bundle' | 'releases' | 'ai' | 'backup'
+  initialTab?: 'general' | 'teams' | 'categories' | 'bundle' | 'releases' | 'ai' | 'experimental' | 'backup'
 }
 
 function ZoomSetting() {
@@ -317,14 +306,15 @@ export function SettingsDialog({ open, onOpenChange, settings, onChange, initial
               </Dialog.CloseTrigger>
             </div>
             <Tabs.Root defaultValue={initialTab} lazyMount unmountOnExit className={css({ display: 'flex', flexDir: 'column', flex: '1', minH: '0' })}>
-              <Tabs.List className={css({ display: 'flex', flexShrink: 0, mx: '6', borderBottomWidth: '1px', borderColor: 'border.default' })}>
-                <Tabs.Trigger value="general" className={tabTrigger}>General</Tabs.Trigger>
-                <Tabs.Trigger value="teams" className={tabTrigger}>Teams</Tabs.Trigger>
-                <Tabs.Trigger value="categories" className={tabTrigger}>Categories</Tabs.Trigger>
-                <Tabs.Trigger value="bundle" className={tabTrigger}>Bundle</Tabs.Trigger>
-                <Tabs.Trigger value="releases" className={tabTrigger}>Releases</Tabs.Trigger>
-                <Tabs.Trigger value="ai" className={tabTrigger}>AI</Tabs.Trigger>
-                <Tabs.Trigger value="backup" className={tabTrigger}>Backup</Tabs.Trigger>
+              <Tabs.List className={cx(tabList(), css({ mx: '6' }))}>
+                <Tabs.Trigger value="general" className={tabTrigger()}>General</Tabs.Trigger>
+                <Tabs.Trigger value="teams" className={tabTrigger()}>Teams</Tabs.Trigger>
+                <Tabs.Trigger value="categories" className={tabTrigger()}>Categories</Tabs.Trigger>
+                <Tabs.Trigger value="bundle" className={tabTrigger()}>Bundle</Tabs.Trigger>
+                <Tabs.Trigger value="releases" className={tabTrigger()}>Releases</Tabs.Trigger>
+                <Tabs.Trigger value="ai" className={tabTrigger()}>AI</Tabs.Trigger>
+                <Tabs.Trigger value="experimental" className={tabTrigger()}>Experimental</Tabs.Trigger>
+                <Tabs.Trigger value="backup" className={tabTrigger()}>Backup</Tabs.Trigger>
               </Tabs.List>
               <Tabs.Content value="general" className={tabPanel}><GeneralTab settings={settings} onChange={onChange} /></Tabs.Content>
               <Tabs.Content value="teams" className={tabPanel}><TeamsTab settings={settings} onChange={onChange} /></Tabs.Content>
@@ -332,6 +322,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onChange, initial
               <Tabs.Content value="bundle" className={tabPanel}><BundleTab settings={settings} onChange={onChange} /></Tabs.Content>
               <Tabs.Content value="releases" className={tabPanel}><ReleasesTab /></Tabs.Content>
               <Tabs.Content value="ai" className={tabPanel}><AiTab settings={settings} onChange={onChange} /></Tabs.Content>
+              <Tabs.Content value="experimental" className={tabPanel}><ExperimentalTab settings={settings} onChange={onChange} /></Tabs.Content>
               <Tabs.Content value="backup" className={tabPanel}><BackupTab settings={settings} onReplace={onChange} /></Tabs.Content>
             </Tabs.Root>
           </Dialog.Content>

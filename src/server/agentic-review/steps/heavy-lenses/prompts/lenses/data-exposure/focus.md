@@ -1,0 +1,1 @@
+- Data exposure: Sensitive data in logs, responses, or errors

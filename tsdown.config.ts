@@ -13,4 +13,12 @@ const shared: UserConfig = {
 export default defineConfig([
   { ...shared, entry: { cli: 'src/server/cli.ts' }, platform: 'node', target: 'node20' },
   { ...shared, entry: { main: 'src/tiny/main.ts' }, outDir: 'out/app-backend', platform: 'browser', target: 'es2023' },
+  {
+    ...shared,
+    entry: { review: 'src/server/agentic-review/local-review.ts' },
+    outDir: 'out/skill/agentic-review/scripts',
+    platform: 'node',
+    target: 'node20',
+    copy: [{ from: 'src/server/agentic-review/skill/SKILL.md', to: 'out/skill/agentic-review' }],
+  },
 ])

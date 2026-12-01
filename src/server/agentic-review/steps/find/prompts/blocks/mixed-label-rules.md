@@ -1,0 +1,3 @@
+- Every finding must include a "label" and it must be one of: {{allowedLabelsComma}}.
+    - Use bug for correctness/regression issues, security for exploit or authorization issues, and performance for material slowdowns or resource blowups.
+    - If the same root cause could fit multiple categories, choose the strongest primary label once — do not duplicate the same finding under multiple labels.

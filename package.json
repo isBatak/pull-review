@@ -1,7 +1,7 @@
 {
   "name": "pull-review",
   "type": "module",
-  "version": "0.2.21",
+  "version": "0.2.22",
   "private": true,
   "description": "Review GitLab merge requests locally with grouped, beautiful diffs.",
   "bin": {
@@ -12,18 +12,19 @@
     "out"
   ],
   "scripts": {
-    "prepare": "panda codegen",
-    "dev": "concurrently -k -n server,web \"tsx watch src/server/dev.ts\" \"vite\"",
-    "build": "panda codegen && vite build && tsdown",
+    "prepare": "panda codegen && node scripts/build-prompts.mjs",
+    "dev": "node scripts/build-prompts.mjs && concurrently -k -n prompts,server,web \"node scripts/build-prompts.mjs --watch\" \"tsx watch src/server/dev.ts\" \"vite\"",
+    "build": "panda codegen && node scripts/build-prompts.mjs && vite build && tsdown",
     "start": "node bin/pull-review.mjs",
-    "desktop:dev": "node scripts/check-tinyjs.mjs && tsdown && tinyjs dev",
-    "desktop:build": "node scripts/check-tinyjs.mjs && tsdown && tinyjs build",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "desktop:zip": "node scripts/check-tinyjs.mjs && tsdown && tinyjs build --universal && ditto -c -k --keepParent \"dist/Pull Review.app\" \"Pull Review $npm_package_version.zip\"",
-    "desktop:install": "node scripts/check-tinyjs.mjs && tsdown && tinyjs build && rm -rf \"/Applications/Pull Review.app\" && cp -R \"dist/Pull Review.app\" /Applications/",
+    "desktop:dev": "node scripts/check-tinyjs.mjs && node scripts/build-prompts.mjs && tsdown && tinyjs dev",
+    "desktop:build": "node scripts/check-tinyjs.mjs && node scripts/build-prompts.mjs && tsdown && tinyjs build",
+    "typecheck": "node scripts/build-prompts.mjs && tsc --noEmit",
+    "test": "node scripts/build-prompts.mjs && vitest run",
+    "desktop:zip": "node scripts/check-tinyjs.mjs && node scripts/build-prompts.mjs && tsdown && tinyjs build --universal && ditto -c -k --keepParent \"dist/Pull Review.app\" \"Pull Review $npm_package_version.zip\"",
+    "desktop:install": "node scripts/check-tinyjs.mjs && node scripts/build-prompts.mjs && tsdown && tinyjs build && rm -rf \"/Applications/Pull Review.app\" && cp -R \"dist/Pull Review.app\" /Applications/",
     "build:app-web": "panda codegen && vite build --base ./ --outDir ../../out/app-web --emptyOutDir",
-    "build:app": "pnpm run build:app-web && tsdown",
+    "build:app": "pnpm run build:app-web && node scripts/build-prompts.mjs && tsdown",
+    "build:skill": "node scripts/build-prompts.mjs && tsdown",
     "release": "tsx scripts/release.ts"
   },
   "devDependencies": {

@@ -23,7 +23,7 @@ import { FolderTabs, folderBar } from '../components/ui/folder-tabs'
 import { useDiscussions, useMergeRequest } from '../hooks/use-merge-request'
 import { ApiError } from '../lib/api'
 import { ChatContext, ChatDraftContext, useChatAvailable, useChatState } from '../lib/chat'
-import { ClaudeReviewContext, useClaudeReview } from '../lib/claude-review'
+import { ClaudeReviewContext, reviewKindForTab, ReviewKindsContext, useAiTab, useClaudeReview } from '../lib/claude-review'
 import { useLocalChanges, useLocalRepo } from '../lib/local-repos'
 import { SymbolContext } from '../lib/symbols'
 import { FileRevealContext } from '../lib/file-reveal'
@@ -211,7 +211,10 @@ function ReviewView({ payload, mrRef }: { payload: MrPayload, mrRef: MrRef }) {
   const [chatOpen, setChatOpen] = useStoredState('pull-review:chat-open', false)
   const { controls: chatControls, draft: chatDraft } = useChatState(chatAvailable && chatOpen, setChatOpen, settings.chatSelection === 'automatic')
   const closeChat = useCallback(() => setChatOpen(false), [setChatOpen])
-  const claudeReview = useClaudeReview(mrRef, payload.mergeRequest.diffRefs.headSha, chatAvailable)
+  const singleReview = useClaudeReview('single', mrRef, payload.mergeRequest.diffRefs.headSha, chatAvailable)
+  const agenticReview = useClaudeReview('agentic', mrRef, payload.mergeRequest.diffRefs.headSha, chatAvailable && settings.experimentalAgenticReview)
+  const [aiTab] = useAiTab()
+  const claudeReview = reviewKindForTab(aiTab) === 'agentic' ? agenticReview : singleReview
   const [symbolRequest, setSymbolRequest] = useState<SymbolRequest | null>(null)
   const closeSymbol = useCallback(() => setSymbolRequest(null), [])
   const localRepo = useLocalRepo(mrRef)
@@ -289,6 +292,10 @@ function ReviewView({ payload, mrRef }: { payload: MrPayload, mrRef: MrRef }) {
   }, [jumpToFinding, findingTargets])
 
   const claudeReviewControls = useMemo(() => ({ ...claudeReview, jumpTo: jumpToFindingId }), [claudeReview, jumpToFindingId])
+  const reviewKinds = useMemo(() => ({
+    single: { ...singleReview, jumpTo: jumpToFindingId },
+    agentic: { ...agenticReview, jumpTo: jumpToFindingId },
+  }), [singleReview, agenticReview, jumpToFindingId])
 
   const context = useMemo(() => ({
     mergeRequest: payload.mergeRequest,
@@ -310,6 +317,7 @@ function ReviewView({ payload, mrRef }: { payload: MrPayload, mrRef: MrRef }) {
     <ReviewContext value={context}>
       <ChatContext value={chatAvailable ? chatControls : null}>
         <ClaudeReviewContext value={chatAvailable ? claudeReviewControls : null}>
+          <ReviewKindsContext value={chatAvailable ? reviewKinds : null}>
           <SymbolContext value={setSymbolRequest}>
           <FileRevealContext value={revealFile}>
               <div className={css({ display: 'grid', gridTemplateRows: 'auto minmax(0, 1fr)', gridTemplateColumns: 'minmax(0, 1fr)', h: '100dvh' })}>
@@ -484,6 +492,7 @@ function ReviewView({ payload, mrRef }: { payload: MrPayload, mrRef: MrRef }) {
               </div>
           </FileRevealContext>
           </SymbolContext>
+          </ReviewKindsContext>
         </ClaudeReviewContext>
       </ChatContext>
     </ReviewContext>

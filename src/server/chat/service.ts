@@ -1,7 +1,8 @@
 import type { ChatMessage, ChatPromptSection, ChatPromptView, ChatSendInput, ChatState, ChatWorkspace } from '../../shared/chat'
 import type { DiffFile, Discussion, MergeRequest, MrRef } from '../../shared/types'
 import type { CommitPlan, CommitPlanInput } from '../../shared/commit-plan'
-import type { FindingStatus, ReviewRunInput, ReviewRunState } from '../../shared/claude-review'
+import type { AgentTrace, FindingRating, ReplayInput, ReplayState, RunRecord, RunSummary, SourceStats } from '../../shared/agentic-review'
+import type { FindingStatus, ReviewKind, ReviewRunInput, ReviewRunState } from '../../shared/claude-review'
 import type { LocalHost, StreamedProcess } from '../local/host'
 import type { SavedChat, SentPrompt } from './saved-chat'
 import { buildContextUpdateNote, buildDiscussionsSummary, buildMrSummary, buildPatch, buildPrompt, buildSystemPrompt, chatModelArgs, EMPTY_CHAT_STATE, fileDiffName } from '../../shared/chat'
@@ -18,8 +19,12 @@ import { buildCommitPlanPrompt, COMMIT_PLAN_SCHEMA, COMMIT_PLAN_SYSTEM_PROMPT, n
 import { readLocalChanges } from '../local/changes'
 import { createGitTools } from '../local/git'
 import { MAX_SENT_PROMPTS, packSent, rememberSent, unpackSent } from './saved-chat'
-import type { PostComment } from './review'
-import { createReviewRunner } from './review'
+import type { PostComment, ReviewRunner } from './review'
+import { REVIEW_KINDS } from '../../shared/claude-review'
+import { agenticEngine } from '../agentic-review/engine'
+import { createReplays } from '../agentic-review/replay'
+import { createRunStore } from '../agentic-review/run-store'
+import { createReviewRunner, singleCallEngine } from './review'
 import { localFixesFile, readSavedFixes } from '../local/fixes'
 import { createWorkspaces } from './workspace'
 import { commentToolConfig, commentToolScript, commentToolTargets } from './comment-tool'
@@ -93,11 +98,18 @@ export interface ChatService {
   resolveConflicts: (input: ResolvePromptInput & { model: string, effort: string }) => Promise<ResolvedFile[]>
   draftMergeRequest: (input: MrDraftPromptInput & { model: string, effort: string }) => Promise<MrDraft>
   reset: (ref: MrRef) => Promise<ChatState>
-  reviewState: (ref: MrRef, since: number, waitMs: number) => Promise<ReviewRunState>
-  runReview: (ref: MrRef, load: () => Promise<MrSnapshot>, input: ReviewRunInput, postComment: PostComment) => Promise<ReviewRunState>
-  stopReview: (ref: MrRef) => Promise<ReviewRunState>
-  setFindingStatus: (ref: MrRef, ids: string[], status: FindingStatus) => Promise<ReviewRunState>
-  setFindingDraft: (ref: MrRef, id: string, draft: string | null) => Promise<ReviewRunState>
+  reviewState: (kind: ReviewKind, ref: MrRef, since: number, waitMs: number) => Promise<ReviewRunState>
+  runReview: (kind: ReviewKind, ref: MrRef, load: () => Promise<MrSnapshot>, input: ReviewRunInput, postComment: PostComment) => Promise<ReviewRunState>
+  stopReview: (kind: ReviewKind, ref: MrRef) => Promise<ReviewRunState>
+  setFindingStatus: (kind: ReviewKind, ref: MrRef, ids: string[], status: FindingStatus) => Promise<ReviewRunState>
+  setFindingDraft: (kind: ReviewKind, ref: MrRef, id: string, draft: string | null) => Promise<ReviewRunState>
+  setFindingRating: (kind: ReviewKind, ref: MrRef, ids: string[], rating: FindingRating | null) => Promise<ReviewRunState>
+  reviewRuns: (kind: ReviewKind, ref: MrRef) => Promise<RunSummary[]>
+  reviewRun: (kind: ReviewKind, ref: MrRef, runId: string) => Promise<RunRecord | null>
+  agentTrace: (kind: ReviewKind, ref: MrRef, runId: string, label: string) => Promise<AgentTrace | null>
+  reviewStats: (kind: ReviewKind, ref: MrRef) => Promise<SourceStats[]>
+  replayAgent: (ref: MrRef, runId: string, input: ReplayInput) => Promise<ReplayState>
+  replayState: (ref: MrRef, runId: string, replayId: string) => Promise<ReplayState | null>
   dispose: () => Promise<void>
 }
 
@@ -123,12 +135,11 @@ export function createChatService(host: LocalHost): ChatService {
   const workspaces = createWorkspaces(host)
   const claudePath = findExecutable(host, 'claude', [`${host.homeDir}/.local/bin`, `${host.homeDir}/.claude/local`])
 
-  const reviews = createReviewRunner({
-    host,
-    claudePath,
-    claudeEnv,
-    reviewFile: ref => reviewFileIn(workspaces.chatDir(ref)),
-  })
+  const reviews: Record<ReviewKind, ReviewRunner> = {
+    single: createReviewRunner({ host, claudePath, claudeEnv, reviewFile: ref => reviewFileIn(workspaces.chatDir(ref), 'single'), engine: singleCallEngine }),
+    agentic: createReviewRunner({ host, claudePath, claudeEnv, reviewFile: ref => reviewFileIn(workspaces.chatDir(ref), 'agentic'), runsDir: agenticRunsDir, engine: agenticEngine }),
+  }
+  const replays = createReplays({ host, claudePath, claudeEnv })
 
   void workspaces.sweepStale()
   void sweepOldChats()
@@ -154,8 +165,12 @@ export function createChatService(host: LocalHost): ChatService {
 
   const loading = new Map<string, Promise<Session>>()
 
-  function reviewFileIn(dir: string) {
-    return `${dir}/review.json`
+  function agenticRunsDir(ref: MrRef) {
+    return `${workspaces.chatDir(ref)}/agentic-runs`
+  }
+
+  function reviewFileIn(dir: string, kind: ReviewKind) {
+    return kind === 'agentic' ? `${dir}/agentic-review.json` : `${dir}/review.json`
   }
 
   function savedChatFile(ref: MrRef) {
@@ -248,7 +263,7 @@ export function createChatService(host: LocalHost): ChatService {
     for (const name of await host.listDir(workspaces.chatsRoot)) {
       const dir = `${workspaces.chatsRoot}/${name}`
       const saved = await readSavedChat(`${dir}/chat.json`)
-      const reviewedAt = await reviews.updatedAt(reviewFileIn(dir))
+      const reviewedAt = Math.max(...await Promise.all(REVIEW_KINDS.map(async kind => await reviews[kind].updatedAt(reviewFileIn(dir, kind)) ?? 0)))
       const fixedAt = (await readSavedFixes(host, localFixesFile(dir)))?.updatedAt ?? 0
       if (Math.max(saved?.updatedAt ?? 0, reviewedAt ?? 0, fixedAt) >= cutoff)
         continue
@@ -676,9 +691,9 @@ export function createChatService(host: LocalHost): ChatService {
       return snapshot(session)
     },
 
-    reviewState: (ref, since, waitMs) => reviews.state(ref, since, waitMs),
+    reviewState: (kind, ref, since, waitMs) => reviews[kind].state(ref, since, waitMs),
 
-    runReview: (ref, load, input, postComment) => reviews.run(ref, input, async () => {
+    runReview: (kind, ref, load, input, postComment) => reviews[kind].run(ref, input, async () => {
       const session = await sessionFor(ref)
       const mr = await load()
       const { dir } = await writeContext(session, mr)
@@ -686,22 +701,40 @@ export function createChatService(host: LocalHost): ChatService {
       return {
         contextDir: dir,
         worktreeDir: session.workspace.kind === 'ready' ? session.worktreeDir : null,
+        repoPath: session.workspace.kind === 'ready' ? session.workspace.repoPath : null,
         title: mr.mergeRequest.title,
         headSha: mr.mergeRequest.diffRefs.headSha,
         diffRefs: mr.mergeRequest.diffRefs,
         files: mr.files,
+        mergeRequest: mr.mergeRequest,
+        discussions: mr.discussions,
       }
     }, postComment),
 
-    stopReview: ref => reviews.stop(ref),
+    stopReview: (kind, ref) => reviews[kind].stop(ref),
 
-    setFindingStatus: (ref, ids, status) => reviews.setFindingStatus(ref, ids, status),
+    setFindingStatus: (kind, ref, ids, status) => reviews[kind].setFindingStatus(ref, ids, status),
 
-    setFindingDraft: (ref, id, draft) => reviews.setFindingDraft(ref, id, draft),
+    setFindingDraft: (kind, ref, id, draft) => reviews[kind].setFindingDraft(ref, id, draft),
+
+    setFindingRating: (kind, ref, ids, rating) => reviews[kind].setFindingRating(ref, ids, rating),
+
+    reviewRuns: (kind, ref) => reviews[kind].runs(ref),
+
+    reviewRun: (kind, ref, runId) => reviews[kind].readRun(ref, runId),
+
+    agentTrace: (kind, ref, runId, label) => reviews[kind].agentTrace(ref, runId, label),
+
+    reviewStats: (kind, ref) => reviews[kind].stats(ref),
+
+    replayAgent: (ref, runId, input) => replays.start(createRunStore(host, agenticRunsDir(ref)), runId, input),
+
+    replayState: (ref, runId, replayId) => replays.state(createRunStore(host, agenticRunsDir(ref)), runId, replayId),
 
     async dispose() {
       clearInterval(idleTimer)
-      reviews.dispose()
+      for (const kind of REVIEW_KINDS)
+        reviews[kind].dispose()
       for (const session of [...sessions.values()])
         await disposeSession(session)
       await workspaces.removeAll().catch(() => null)

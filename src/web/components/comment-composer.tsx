@@ -1,20 +1,9 @@
 import { Tabs } from '@ark-ui/react/tabs'
 import { useState } from 'react'
-import { css } from 'styled-system/css'
+import { css, cx } from 'styled-system/css'
 import { Button } from './ui/button'
 import { Markdown } from './ui/markdown'
-
-const tabTrigger = css({
-  px: '2',
-  h: '7',
-  fontSize: 'xs',
-  fontWeight: 'medium',
-  color: 'fg.muted',
-  cursor: 'pointer',
-  borderBottomWidth: '2px',
-  borderColor: 'transparent',
-  _selected: { color: 'fg.default', borderColor: 'accent.default' },
-})
+import { tabList, tabTrigger } from './ui/tabs'
 
 const textarea = css({
   display: 'block',
@@ -75,9 +64,9 @@ export function CommentComposer({
   return (
     <div className={css({ display: 'flex', flexDir: 'column', gap: '2' })}>
       <Tabs.Root value={tab} onValueChange={details => setTab(details.value)}>
-        <Tabs.List className={css({ display: 'flex', gap: '1', mb: '2', borderBottomWidth: '1px', borderColor: 'border.subtle' })}>
-          <Tabs.Trigger value="write" className={tabTrigger}>Write</Tabs.Trigger>
-          <Tabs.Trigger value="preview" className={tabTrigger}>Preview</Tabs.Trigger>
+        <Tabs.List className={cx(tabList({ size: 'sm' }), css({ mb: '2' }))}>
+          <Tabs.Trigger value="write" className={tabTrigger({ size: 'sm' })}>Write</Tabs.Trigger>
+          <Tabs.Trigger value="preview" className={tabTrigger({ size: 'sm' })}>Preview</Tabs.Trigger>
         </Tabs.List>
         <Tabs.Content value="write">
           <textarea

@@ -1,0 +1,6 @@
+- Execution breaks: Code throws unhandled exceptions
+- State corruption: Invalid object/data states
+- Invariant violations: Broken constraints (size limits, uniqueness, etc.)
+- Race conditions: Concurrent access causes inconsistent state or duplicates
+- Execution breaks (extended): the SERIALISATION BOUNDARY is where a value that was fine in memory raises — a datetime, Decimal, set, or custom object placed into a payload that will be JSON-encoded, a field that becomes NaN or Infinity, a type the queue's encoder has no rule for. The exception surfaces at the encode call, not at the line that produced the value, so check what happens to every new field on its way out.
+- State corruption (extended): a CACHE is state, and it corrupts the same way — an error result, an empty fallback or a partially built object written into the cache under the key of the real answer, so every later reader is served the failure. Check what gets stored on the failure path, not only on the success path.

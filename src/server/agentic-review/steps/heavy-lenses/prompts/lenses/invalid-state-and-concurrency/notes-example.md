@@ -1,0 +1,1 @@
+CreateDevice counts then inserts. Grepped TagDevice(, found the caller at impl.go:155. Two concurrent requests both pass the count check before either inserts, and there is no unique constraint. Reported.

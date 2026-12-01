@@ -6,3 +6,4 @@ styled-system
 out
 .build
 *.zip
+src/server/agentic-review/prompts.generated.ts

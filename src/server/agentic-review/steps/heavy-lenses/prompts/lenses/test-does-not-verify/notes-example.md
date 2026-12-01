@@ -1,0 +1,1 @@
+test_consumer.py waits with time.sleep(1) at line 88, but time.sleep is patched to a no-op by the autouse fixture at line 31. Read both: the wait returns immediately, so the assertion at line 90 runs before the flusher has processed anything and would pass with the flusher removed entirely. Reported.
