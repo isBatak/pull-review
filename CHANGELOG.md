@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.22 (2026-12-01)
+
+- New Experimental tab in Settings. Features there are off by default and may change.
+- Experimental: new Agentic review tab next to Review in the Claude panel. Turn it on in Settings, Experimental. Claude agents look for problems, then a separate agent tries to prove each one wrong. Only findings that survive show up as drafts in the diff. The old Review tab works as before.
+- Pick how deep it goes: Fast, Balanced, Heavy (nine narrow passes, each for one kind of bug) or Auto (a risk check picks Balanced or Heavy).
+- It skips problems already raised in earlier comments on the merge request, and reads the `CLAUDE.md` and `AGENTS.md` files from the target branch.
+- The tab suggests a depth from the size of the merge request. Click to use it.
+- Watch an agentic review live. A new view shows each step with a short description, every agent with its steps, tokens and cost, and a log of what happened.
+- Click an agent to see its full prompt, its answer and its settings. Edit the prompt and run that one agent again to see if the answer gets better.
+- See which agents ran out of steps, and how findings were dropped along the way, with the reason for each one.
+- Every run is saved with its prompts and answers. Open an older run, or compare two runs side by side.
+- Rate findings with a thumbs up or down. The Quality tab shows which agents find useful problems and which only add noise.
+- If Claude's safety filter blocks an answer, the error now says so, and the review tries once more first.
+
 ## 0.2.21 (2026-11-09)
 
 - Changed: Claude's review findings now use plain, simple language, written like a senior frontend developer talking to a teammate.

@@ -54,7 +54,7 @@ function useElapsedSeconds(startedAt: string | null | undefined, finishedAt: str
   return Math.max(0, Math.round((end - new Date(startedAt).getTime()) / 1000))
 }
 
-function formatSeconds(seconds: number) {
+export function formatSeconds(seconds: number) {
   if (seconds < 60)
     return `${seconds}s`
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
@@ -205,7 +205,7 @@ function Chips({ items, files }: { items: ThinkingItem[], files: boolean }) {
   )
 }
 
-function ActiveRing() {
+export function ActiveRing() {
   return (
     <span className={css({ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', w: '3.5', h: '3.5' })}>
       <span className={css({ position: 'absolute', inset: '0', borderRadius: 'full', borderWidth: '1.5px', borderColor: 'fg.default', borderBottomColor: 'transparent', animation: 'spin 1s linear infinite' })} />

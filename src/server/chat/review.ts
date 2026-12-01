@@ -1,10 +1,13 @@
+import type { AgentTrace, FindingRating, RunRecord, RunSummary, SourceStats } from '../../shared/agentic-review'
 import type { ChatMessage } from '../../shared/chat'
-import type { FindingStatus, ReviewRunInput, ReviewRunState } from '../../shared/claude-review'
-import type { DiffFile, DiffRefs, MrRef, NewDiffComment } from '../../shared/types'
-import type { LocalHost, StreamedProcess } from '../local/host'
+import type { FindingStatus, RawReview, ReviewMode, ReviewRunInput, ReviewRunState } from '../../shared/claude-review'
+import type { DiffFile, DiffRefs, Discussion, MergeRequest, MrRef, NewDiffComment } from '../../shared/types'
+import type { LocalHost } from '../local/host'
+import { runSummary, sourceStats } from '../../shared/agentic-review'
 import { chatModelArgs } from '../../shared/chat'
-import { buildReviewPrompt, buildReviewSystemPrompt, EMPTY_REVIEW_STATE, findingComment, findingPostBody, normalizeFindings, readReview, reviewSchema, withConventionalDefaults } from '../../shared/claude-review'
+import { buildReviewPrompt, buildReviewSystemPrompt, EMPTY_REVIEW_STATE, findingComment, findingPostBody, isReviewMode, normalizeFindings, readReview, reviewSchema, withConventionalDefaults } from '../../shared/claude-review'
 import { mrKey } from '../../shared/mr-ref'
+import { createRunStore, newRunId } from '../agentic-review/run-store'
 import { applyStreamLine, explainExit } from './claude-events'
 
 const READ_ONLY_TOOLS = 'Read,Grep,Glob'
@@ -20,25 +23,46 @@ export class ReviewError extends Error {
 export interface ReviewWorkspace {
   contextDir: string
   worktreeDir: string | null
+  repoPath: string | null
   title: string
   headSha: string
   diffRefs: DiffRefs
   files: DiffFile[]
+  mergeRequest: MergeRequest
+  discussions: Discussion[]
 }
 
 export type PostComment = (body: string, diffRefs: DiffRefs, comment: NewDiffComment) => Promise<void>
+
+export interface EngineContext {
+  host: LocalHost
+  binary: string
+  env: Record<string, string>
+  workspace: ReviewWorkspace
+  input: ReviewRunInput
+  state: ReviewRunState
+  changed: () => void
+  onStop: (stop: () => void) => void
+  runsDir: string | null
+}
+
+export type EngineResult = { review: RawReview } | { error: string }
+
+export type ReviewEngine = (context: EngineContext) => Promise<EngineResult>
 
 export interface ReviewRunnerDeps {
   host: LocalHost
   claudePath: Promise<string | null>
   claudeEnv: () => Promise<Record<string, string>>
   reviewFile: (ref: MrRef) => string
+  runsDir?: (ref: MrRef) => string
+  engine: ReviewEngine
 }
 
 interface ReviewSession {
   ref: MrRef
   state: ReviewRunState
-  process: StreamedProcess | null
+  stopEngine: (() => void) | null
   waiters: Set<() => void>
   saving: Promise<void>
 }
@@ -53,12 +77,71 @@ export interface ReviewRunner {
   stop: (ref: MrRef) => Promise<ReviewRunState>
   setFindingStatus: (ref: MrRef, ids: string[], status: FindingStatus) => Promise<ReviewRunState>
   setFindingDraft: (ref: MrRef, id: string, draft: string | null) => Promise<ReviewRunState>
+  setFindingRating: (ref: MrRef, ids: string[], rating: FindingRating | null) => Promise<ReviewRunState>
+  runs: (ref: MrRef) => Promise<RunSummary[]>
+  readRun: (ref: MrRef, runId: string) => Promise<RunRecord | null>
+  agentTrace: (ref: MrRef, runId: string, label: string) => Promise<AgentTrace | null>
+  stats: (ref: MrRef) => Promise<SourceStats[]>
   updatedAt: (path: string) => Promise<number | null>
   dispose: () => void
 }
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
+}
+
+export const singleCallEngine: ReviewEngine = async ({ host, binary, env, workspace, input, state, changed, onStop }) => {
+  const mode: ReviewMode = isReviewMode(input.mode) ? input.mode : 'focused'
+  const promptFile = `${workspace.contextDir}/review-${crypto.randomUUID()}.txt`
+  try {
+    await host.writeFile(promptFile, buildReviewPrompt(workspace.title))
+    const progress: ChatMessage = { id: 'review', role: 'assistant', text: '', contexts: [], tools: state.tools, status: 'streaming', error: null }
+    let result: unknown = null
+    const process = host.stream([
+      binary,
+      '-p',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--tools',
+      READ_ONLY_TOOLS,
+      '--allowedTools',
+      READ_ONLY_TOOLS,
+      '--setting-sources',
+      '',
+      '--strict-mcp-config',
+      '--no-session-persistence',
+      '--json-schema',
+      JSON.stringify(reviewSchema(mode)),
+      ...chatModelArgs(input.model, input.effort),
+      '--append-system-prompt',
+      buildReviewSystemPrompt({ ...workspace, mode }),
+      ...(workspace.worktreeDir ? ['--add-dir', workspace.worktreeDir] : []),
+    ], {
+      cwd: workspace.contextDir,
+      stdinFile: promptFile,
+      env,
+      onLine: (line) => {
+        if (line.includes('"type":"result"')) {
+          try {
+            result = JSON.parse(line)
+          }
+          catch {}
+        }
+        if (applyStreamLine(progress, line, { repo: workspace.worktreeDir, context: workspace.contextDir }).changed)
+          changed()
+      },
+    })
+    onStop(() => process.kill())
+    const { code, stderr } = await process.exited
+    const review = readReview(result)
+    if (review)
+      return { review }
+    return { error: progress.status === 'error' && progress.error ? progress.error : code === 0 ? 'Claude did not return a review. Try again.' : explainExit(code, stderr) }
+  }
+  finally {
+    await host.remove(promptFile).catch(() => null)
+  }
 }
 
 export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
@@ -81,11 +164,11 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
   async function createSession(ref: MrRef): Promise<ReviewSession> {
     const saved = await readSaved(deps.reviewFile(ref))
     const state: ReviewRunState = saved
-      ? { ...EMPTY_REVIEW_STATE, ...saved, status: saved.status === 'running' ? 'stopped' : saved.status, findings: saved.findings.map(withConventionalDefaults), tools: saved.tools ?? [], posting: null }
+      ? { ...EMPTY_REVIEW_STATE, ...saved, status: saved.status === 'running' ? 'stopped' : saved.status, findings: saved.findings.map(withConventionalDefaults), tools: saved.tools ?? [], stages: saved.stages ?? [], agents: (saved.agents ?? []).map(agent => agent.status === 'running' || agent.status === 'answering' ? { ...agent, status: 'stopped' as const } : agent), log: saved.log ?? [], posting: null }
       : { ...EMPTY_REVIEW_STATE }
     // Starts from the clock so a browser that saw the previous server's versions still accepts this one.
     state.version = Date.now()
-    return { ref, state, process: null, waiters: new Set(), saving: Promise.resolve() }
+    return { ref, state, stopEngine: null, waiters: new Set(), saving: Promise.resolve() }
   }
 
   async function sessionFor(ref: MrRef) {
@@ -125,8 +208,20 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
     return session.saving
   }
 
+  function storeFor(ref: MrRef) {
+    return deps.runsDir ? createRunStore(host, deps.runsDir(ref)) : null
+  }
+
+  function persistRun(session: ReviewSession) {
+    const store = storeFor(session.ref)
+    if (!store || !session.state.runId)
+      return Promise.resolve()
+    const state = { ...snapshot(session), tools: [] }
+    return store.writeRun({ summary: runSummary(state), state })
+  }
+
   function snapshot(session: ReviewSession): ReviewRunState {
-    return { ...session.state, findings: session.state.findings.map(finding => ({ ...finding })), tools: [...session.state.tools] }
+    return { ...session.state, findings: session.state.findings.map(finding => ({ ...finding })), tools: [...session.state.tools], stages: session.state.stages.map(stage => ({ ...stage })), agents: session.state.agents.map(agent => ({ ...agent })), log: [...session.state.log] }
   }
 
   async function postFindings(session: ReviewSession, workspace: ReviewWorkspace, postComment: PostComment, signature: string | null) {
@@ -159,10 +254,8 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
       state.status = 'error'
       state.error = message
       state.finishedAt = new Date().toISOString()
-      session.process = null
-      changed(session)
+      session.stopEngine = null
     }
-    let promptFile: string | null = null
     try {
       const binary = await deps.claudePath
       if (!binary)
@@ -171,76 +264,43 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
       if (state.status !== 'running')
         return
       state.headSha = workspace.headSha
-      promptFile = `${workspace.contextDir}/review-${crypto.randomUUID()}.txt`
-      await host.writeFile(promptFile, buildReviewPrompt(workspace.title))
-
-      const progress: ChatMessage = { id: 'review', role: 'assistant', text: '', contexts: [], tools: state.tools, status: 'streaming', error: null }
-      let result: unknown = null
-      const process = host.stream([
-        binary,
-        '-p',
-        '--output-format',
-        'stream-json',
-        '--verbose',
-        '--tools',
-        READ_ONLY_TOOLS,
-        '--allowedTools',
-        READ_ONLY_TOOLS,
-        '--setting-sources',
-        '',
-        '--strict-mcp-config',
-        '--no-session-persistence',
-        '--json-schema',
-        JSON.stringify(reviewSchema(input.mode)),
-        ...chatModelArgs(input.model, input.effort),
-        '--append-system-prompt',
-        buildReviewSystemPrompt({ ...workspace, mode: input.mode }),
-        ...(workspace.worktreeDir ? ['--add-dir', workspace.worktreeDir] : []),
-      ], {
-        cwd: workspace.contextDir,
-        stdinFile: promptFile,
-        env: await deps.claudeEnv(),
-        onLine: (line) => {
-          if (line.includes('"type":"result"')) {
-            try {
-              result = JSON.parse(line)
-            }
-            catch {}
-          }
-          if (applyStreamLine(progress, line, { repo: workspace.worktreeDir, context: workspace.contextDir }).changed)
-            changed(session)
-        },
-      })
-      session.process = process
       changed(session)
-
-      const { code, stderr } = await process.exited
-      if (session.process === process)
-        session.process = null
+      const outcome = await deps.engine({
+        host,
+        binary,
+        env: await deps.claudeEnv(),
+        workspace,
+        input,
+        state,
+        changed: () => changed(session),
+        onStop: (stop) => {
+          session.stopEngine = stop
+        },
+        runsDir: deps.runsDir?.(session.ref) ?? null,
+      })
+      session.stopEngine = null
       if (state.status !== 'running')
         return
-      const review = readReview(result)
-      if (!review)
-        return fail(progress.status === 'error' && progress.error ? progress.error : code === 0 ? 'Claude did not return a review. Try again.' : explainExit(code, stderr))
-      const { findings, dropped } = normalizeFindings(review.findings, workspace.files, () => crypto.randomUUID())
+      if ('error' in outcome)
+        return fail(outcome.error)
+      const { findings, dropped } = normalizeFindings(outcome.review.findings, workspace.files, () => crypto.randomUUID())
       state.findings = findings
-      state.dropped = dropped
-      state.summary = review.summary.trim()
+      state.dropped += dropped
+      state.summary = outcome.review.summary.trim()
       if (input.post)
         await postFindings(session, workspace, postComment, input.signature)
       if (state.status !== 'running')
         return
       state.status = 'done'
       state.finishedAt = new Date().toISOString()
-      changed(session)
     }
     catch (error) {
       fail(errorMessage(error))
     }
     finally {
-      if (promptFile)
-        await host.remove(promptFile).catch(() => null)
       await persist(session)
+      await persistRun(session)
+      changed(session)
     }
   }
 
@@ -260,7 +320,7 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
       const session = await sessionFor(ref)
       if (session.state.status === 'running')
         throw new ReviewError(409, 'Claude is still reviewing. Wait for it to finish or stop it.')
-      session.state = { ...EMPTY_REVIEW_STATE, version: session.state.version, status: 'running', mode: input.mode, headSha: session.state.headSha, startedAt: new Date().toISOString() }
+      session.state = { ...EMPTY_REVIEW_STATE, version: session.state.version, status: 'running', mode: input.mode, headSha: session.state.headSha, startedAt: new Date().toISOString(), runId: deps.runsDir ? newRunId() : null, model: input.model, effort: input.effort }
       changed(session)
       void execute(session, input, prepare, postComment)
       return snapshot(session)
@@ -271,10 +331,11 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
       if (session.state.status === 'running') {
         session.state.status = 'stopped'
         session.state.finishedAt = new Date().toISOString()
-        session.process?.kill()
-        session.process = null
+        session.stopEngine?.()
+        session.stopEngine = null
         changed(session)
         await persist(session)
+        await persistRun(session)
       }
       return snapshot(session)
     },
@@ -306,13 +367,45 @@ export function createReviewRunner(deps: ReviewRunnerDeps): ReviewRunner {
       return snapshot(session)
     },
 
+    async setFindingRating(ref, ids, rating) {
+      if (rating !== null && rating !== 'good' && rating !== 'bad')
+        throw new ReviewError(400, 'Unknown rating.')
+      const session = await sessionFor(ref)
+      const wanted = new Set(ids)
+      for (const finding of session.state.findings) {
+        if (wanted.has(finding.id))
+          finding.rating = rating
+      }
+      changed(session)
+      await persist(session)
+      await persistRun(session)
+      return snapshot(session)
+    },
+
+    async runs(ref) {
+      return await storeFor(ref)?.listRuns() ?? []
+    },
+
+    async readRun(ref, runId) {
+      return await storeFor(ref)?.readRun(runId) ?? null
+    },
+
+    async agentTrace(ref, runId, label) {
+      return await storeFor(ref)?.readAgent(runId, label) ?? null
+    },
+
+    async stats(ref) {
+      const records = await storeFor(ref)?.readRuns() ?? []
+      return sourceStats(records.map(record => record.state))
+    },
+
     async updatedAt(path) {
       return (await readSaved(path))?.updatedAt ?? null
     },
 
     dispose() {
       for (const session of sessions.values())
-        session.process?.kill()
+        session.stopEngine?.()
       sessions.clear()
     },
   }

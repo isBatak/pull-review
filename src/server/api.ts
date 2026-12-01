@@ -5,8 +5,10 @@ import type { ChatService } from './chat/service'
 import type { GitlabClient } from './gitlab'
 import type { LocalHost } from './local/host'
 import { Hono } from 'hono'
-import type { FindingStatus } from '../shared/claude-review'
-import { isReviewMode, readSignature } from '../shared/claude-review'
+import type { FindingStatus, ReviewKind } from '../shared/claude-review'
+import type { FindingRating, ReplayInput } from '../shared/agentic-review'
+import { isAgenticMode } from '../shared/agentic-review'
+import { isReviewMode, readSignature, REVIEW_KINDS } from '../shared/claude-review'
 import { ReviewError } from './chat/review'
 import { ChatError } from './chat/service'
 import { EditorError, editorStatus, openInEditor } from './local/editor'
@@ -784,47 +786,89 @@ export function createApi(options: ApiOptions) {
 
   api.post('/mr/chat/reset', async c => c.json(await chatService().reset(chatRef(c))))
 
-  api.use('/mr/review/*', async (c, next) => {
-    if (!options.chat || !await options.chat.available())
-      return c.json({ error: 'Claude Code is not installed.' }, 404)
-    await next()
+  const REVIEW_PATHS: Record<ReviewKind, string> = { single: '/mr/review', agentic: '/mr/agentic-review' }
+
+  for (const kind of REVIEW_KINDS) {
+    const base = REVIEW_PATHS[kind]
+
+    api.use(`${base}/*`, async (c, next) => {
+      if (!options.chat || !await options.chat.available())
+        return c.json({ error: 'Claude Code is not installed.' }, 404)
+      await next()
+    })
+
+    api.get(`${base}/state`, async (c) => {
+      const since = Number(c.req.query('since')) || 0
+      const wait = Number(c.req.query('wait')) || 0
+      return c.json(await chatService().reviewState(kind, chatRef(c), since, wait))
+    })
+
+    api.post(`${base}/run`, async (c) => {
+      const input = await c.req.json<{ repoPath?: string | null, model?: string, effort?: string, post?: boolean, mode?: string, signature?: string | null }>()
+      const client = c.var.client
+      const mode = kind === 'agentic'
+        ? (isAgenticMode(input.mode) ? input.mode : 'balanced')
+        : (isReviewMode(input.mode) ? input.mode : 'focused')
+      return c.json(await chatService().runReview(kind, chatRef(c), loadSnapshot(client), {
+        repoPath: input.repoPath ?? null,
+        model: String(input.model ?? ''),
+        effort: String(input.effort ?? ''),
+        post: input.post === true,
+        mode,
+        signature: readSignature(input.signature),
+      }, async (body, diffRefs, comment) => {
+        await client.createDiscussion(body, diffRefs, comment)
+      }))
+    })
+
+    api.post(`${base}/stop`, async c => c.json(await chatService().stopReview(kind, chatRef(c))))
+
+    api.post(`${base}/findings`, async (c) => {
+      const { ids, status } = await c.req.json<{ ids: string[], status: FindingStatus }>()
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string'))
+        return c.json({ error: 'Expected ids and status' }, 400)
+      return c.json(await chatService().setFindingStatus(kind, chatRef(c), ids, status))
+    })
+
+    api.post(`${base}/findings/draft`, async (c) => {
+      const { id, draft } = await c.req.json<{ id: string, draft: string | null }>()
+      if (typeof id !== 'string' || (draft !== null && typeof draft !== 'string'))
+        return c.json({ error: 'Expected id and draft' }, 400)
+      return c.json(await chatService().setFindingDraft(kind, chatRef(c), id, draft))
+    })
+
+    api.post(`${base}/findings/rating`, async (c) => {
+      const { ids, rating } = await c.req.json<{ ids: string[], rating: FindingRating | null }>()
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string'))
+        return c.json({ error: 'Expected ids and rating' }, 400)
+      return c.json(await chatService().setFindingRating(kind, chatRef(c), ids, rating))
+    })
+
+    api.get(`${base}/runs`, async c => c.json(await chatService().reviewRuns(kind, chatRef(c))))
+
+    api.get(`${base}/stats`, async c => c.json(await chatService().reviewStats(kind, chatRef(c))))
+
+    api.get(`${base}/runs/:runId`, async (c) => {
+      const record = await chatService().reviewRun(kind, chatRef(c), c.req.param('runId'))
+      return record ? c.json(record) : c.json({ error: 'This run is not saved any more.' }, 404)
+    })
+
+    api.get(`${base}/runs/:runId/agent`, async (c) => {
+      const trace = await chatService().agentTrace(kind, chatRef(c), c.req.param('runId'), c.req.query('label') ?? '')
+      return trace ? c.json(trace) : c.json({ error: 'This agent has no saved prompt.' }, 404)
+    })
+  }
+
+  api.post('/mr/agentic-review/runs/:runId/replay', async (c) => {
+    const input = await c.req.json<Partial<ReplayInput>>()
+    if (typeof input.label !== 'string' || typeof input.system !== 'string' || typeof input.prompt !== 'string' || typeof input.maxSteps !== 'number')
+      return c.json({ error: 'Expected label, system, prompt and maxSteps' }, 400)
+    return c.json(await chatService().replayAgent(chatRef(c), c.req.param('runId'), { label: input.label, system: input.system, prompt: input.prompt, maxSteps: input.maxSteps }))
   })
 
-  api.get('/mr/review/state', async (c) => {
-    const since = Number(c.req.query('since')) || 0
-    const wait = Number(c.req.query('wait')) || 0
-    return c.json(await chatService().reviewState(chatRef(c), since, wait))
-  })
-
-  api.post('/mr/review/run', async (c) => {
-    const input = await c.req.json<{ repoPath?: string | null, model?: string, effort?: string, post?: boolean, mode?: string, signature?: string | null }>()
-    const client = c.var.client
-    return c.json(await chatService().runReview(chatRef(c), loadSnapshot(client), {
-      repoPath: input.repoPath ?? null,
-      model: String(input.model ?? ''),
-      effort: String(input.effort ?? ''),
-      post: input.post === true,
-      mode: isReviewMode(input.mode) ? input.mode : 'focused',
-      signature: readSignature(input.signature),
-    }, async (body, diffRefs, comment) => {
-      await client.createDiscussion(body, diffRefs, comment)
-    }))
-  })
-
-  api.post('/mr/review/stop', async c => c.json(await chatService().stopReview(chatRef(c))))
-
-  api.post('/mr/review/findings', async (c) => {
-    const { ids, status } = await c.req.json<{ ids: string[], status: FindingStatus }>()
-    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string'))
-      return c.json({ error: 'Expected ids and status' }, 400)
-    return c.json(await chatService().setFindingStatus(chatRef(c), ids, status))
-  })
-
-  api.post('/mr/review/findings/draft', async (c) => {
-    const { id, draft } = await c.req.json<{ id: string, draft: string | null }>()
-    if (typeof id !== 'string' || (draft !== null && typeof draft !== 'string'))
-      return c.json({ error: 'Expected id and draft' }, 400)
-    return c.json(await chatService().setFindingDraft(chatRef(c), id, draft))
+  api.get('/mr/agentic-review/runs/:runId/replays/:replayId', async (c) => {
+    const replay = await chatService().replayState(chatRef(c), c.req.param('runId'), c.req.param('replayId'))
+    return replay ? c.json(replay) : c.json({ error: 'This replay is not saved.' }, 404)
   })
 
   api.onError((error, c) => errorResponse(c, error))

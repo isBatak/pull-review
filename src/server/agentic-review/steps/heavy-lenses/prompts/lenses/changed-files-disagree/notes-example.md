@@ -1,0 +1,1 @@
+routes.rb:212 declares the member route, so Rails supplies params[:id]; groups_controller.rb:48, also in this diff, reads params.require(:group_id). Both hunks are new. The action raises ParameterMissing on every request. Reported, anchored to the controller.

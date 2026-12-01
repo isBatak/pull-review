@@ -1,3 +1,4 @@
+import type { AgenticMode, DroppedFindingView, FindingRating, ReviewAgent, ReviewLogEntry, ReviewStage } from './agentic-review'
 import type { ChatThread, ChatToolUse } from './chat'
 import type { DiffFile, DiffSide, NewDiffComment } from './types'
 import { fence } from './chat'
@@ -37,6 +38,14 @@ export function isReviewMode(value: unknown): value is ReviewMode {
   return REVIEW_MODES.includes(value as ReviewMode)
 }
 
+export const REVIEW_KINDS = ['single', 'agentic'] as const
+
+export type ReviewKind = typeof REVIEW_KINDS[number]
+
+export function isReviewKind(value: unknown): value is ReviewKind {
+  return REVIEW_KINDS.includes(value as ReviewKind)
+}
+
 export type FindingStatus = 'open' | 'dismissed' | 'posted'
 
 export interface ReviewFinding {
@@ -53,19 +62,30 @@ export interface ReviewFinding {
   suggestion: string | null
   status: FindingStatus
   draft: string | null
+  source?: string | null
+  rating?: FindingRating | null
 }
 
 export type ReviewRunStatus = 'idle' | 'running' | 'done' | 'stopped' | 'error'
 
+export type AnyReviewMode = ReviewMode | AgenticMode
+
 export interface ReviewRunState {
   version: number
   status: ReviewRunStatus
-  mode: ReviewMode
+  mode: AnyReviewMode
   headSha: string | null
   findings: ReviewFinding[]
   dropped: number
   summary: string
   tools: ChatToolUse[]
+  stages: ReviewStage[]
+  agents: ReviewAgent[]
+  log: ReviewLogEntry[]
+  runId?: string | null
+  model?: string
+  effort?: string
+  droppedFindings?: DroppedFindingView[]
   error: string | null
   startedAt: string | null
   finishedAt: string | null
@@ -78,7 +98,7 @@ export interface ReviewRunInput {
   model: string
   effort: string
   post: boolean
-  mode: ReviewMode
+  mode: AnyReviewMode
   signature: string | null
 }
 
@@ -91,6 +111,9 @@ export const EMPTY_REVIEW_STATE: ReviewRunState = {
   dropped: 0,
   summary: '',
   tools: [],
+  stages: [],
+  agents: [],
+  log: [],
   error: null,
   startedAt: null,
   finishedAt: null,
@@ -179,6 +202,7 @@ interface RawFinding {
   title: string
   body: string
   suggestion: string | null
+  source?: string
 }
 
 export interface RawReview {
@@ -276,6 +300,7 @@ export function normalizeFindings(raw: RawFinding[], files: DiffFile[], createId
       suggestion: keepsSuggestion ? item.suggestion!.replace(/\n$/, '') : null,
       status: 'open',
       draft: null,
+      ...(item.source ? { source: item.source } : {}),
     })
   }
   const rank = (finding: ReviewFinding) => (finding.label === 'praise' ? 20 : ALWAYS_NON_BLOCKING.has(finding.label) ? 10 : 0) + FINDING_SEVERITIES.indexOf(finding.severity)

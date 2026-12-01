@@ -1,0 +1,1 @@
+The prefix check at token.ts:61 reads substring(4,6), but the comment and the writer at token.ts:20 place the shortcut at indices 5-6. Worked through 'abc:XY1234': the check compares the wrong two characters. Reported.

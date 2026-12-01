@@ -1,4 +1,5 @@
 import type { CategoryConfig } from '../../shared/grouping'
+import type { AgenticMode } from '../../shared/agentic-review'
 import type { ReviewMode } from '../../shared/claude-review'
 import { DEFAULT_SIGNATURE } from '../../shared/claude-review'
 import type { BundleSettings, ProjectRef } from '../../shared/types'
@@ -37,6 +38,8 @@ export interface AppSettings {
   reviewEffort: string
   reviewAutoPost: boolean
   reviewMode: ReviewMode
+  agenticReviewMode: AgenticMode
+  experimentalAgenticReview: boolean
   reviewSignature: boolean
   reviewSignatureText: string
   editor: string
@@ -69,6 +72,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   reviewEffort: '',
   reviewAutoPost: false,
   reviewMode: 'focused',
+  agenticReviewMode: 'balanced',
+  experimentalAgenticReview: false,
   reviewSignature: true,
   reviewSignatureText: DEFAULT_SIGNATURE,
   editor: 'auto',

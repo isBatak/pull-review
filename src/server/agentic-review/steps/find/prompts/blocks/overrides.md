@@ -1,0 +1,3 @@
+{{block:categoryGuidelines}}
+
+{{block:writingGuidelines}}

@@ -1,6 +1,7 @@
 import type { ChatCodeContext, ChatMessage, ChatToolUse, ChatWorkspace } from '../../../shared/chat'
 import type { PromptViewerRequest } from './prompt-viewer'
 import type { MrRef } from '../../../shared/types'
+import type { ReviewKind } from '../../../shared/claude-review'
 import { ArrowUp, Check, ClipboardCopy, FileCode2, FolderGit2, GitPullRequestArrow, Loader2, MessageSquare, MessageSquarePlus, RotateCcw, ScanSearch, Square, X } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -40,8 +41,7 @@ import { stepsFromTools } from '../../../shared/thinking-steps'
 import { ThinkingTimeline } from '../thinking-timeline'
 import { ClaudeReviewPanel } from '../claude-review-panel'
 import { FolderTabs, folderBar } from '../ui/folder-tabs'
-import { useClaudeReviewControls } from '../../lib/claude-review'
-import { useStoredState } from '../../lib/stored-state'
+import { ClaudeReviewContext, useAiTab, useReviewKinds } from '../../lib/claude-review'
 
 const RESET_COMMANDS = new Set(['/clear', '/new', '/reset'])
 
@@ -489,10 +489,14 @@ export function ChatPanel({ mrRef, baseUrl }: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const stickToBottom = useRef(true)
-  const claudeReview = useClaudeReviewControls()
-  const [storedTab, setTab] = useStoredState<'chat' | 'review'>('pull-review:ai-tab', 'chat')
-  const tab = claudeReview && storedTab === 'review' ? 'review' : 'chat'
-  const findingCount = claudeReview?.current ? claudeReview.state.findings.filter(finding => finding.status !== 'dismissed').length : 0
+  const reviewKinds = useReviewKinds()
+  const [storedTab, setTab] = useAiTab()
+  const tab = reviewKinds ? storedTab : 'chat'
+  const findingCount = (kind: ReviewKind) => {
+    const review = reviewKinds?.[kind]
+    return review?.current ? review.state.findings.filter(finding => finding.status !== 'dismissed').length : 0
+  }
+  const runningBadge = (kind: ReviewKind, label: string) => reviewKinds?.[kind].state.status === 'running' && <span aria-label={label} className={css({ w: '1.5', h: '1.5', borderRadius: 'full', bg: 'accent.default', animation: 'pulse 1.5s ease-in-out infinite' })} />
 
   useEffect(() => {
     if (localRepo.loading)
@@ -559,13 +563,11 @@ export function ChatPanel({ mrRef, baseUrl }: ChatPanelProps) {
           className={css({ flex: '1' })}
           tabs={[
             { value: 'chat', label: 'Chat' },
-            ...(claudeReview
-              ? [{
-                  value: 'review' as const,
-                  label: 'Review',
-                  count: findingCount || null,
-                  badge: claudeReview.state.status === 'running' && <span aria-label="Review running" className={css({ w: '1.5', h: '1.5', borderRadius: 'full', bg: 'accent.default', animation: 'pulse 1.5s ease-in-out infinite' })} />,
-                }]
+            ...(reviewKinds
+              ? [
+                  { value: 'single' as const, label: 'Review', count: findingCount('single') || null, badge: runningBadge('single', 'Review running') },
+                  ...(settings.experimentalAgenticReview ? [{ value: 'agentic' as const, label: 'Agentic review', count: findingCount('agentic') || null, badge: runningBadge('agentic', 'Agentic review running') }] : []),
+                ]
               : []),
           ]}
         />
@@ -583,7 +585,11 @@ export function ChatPanel({ mrRef, baseUrl }: ChatPanelProps) {
 
       <WorkspaceBar mrRef={mrRef} workspace={state.workspace} repoPath={localRepo.path} onRepoPathChange={localRepo.setPath} />
 
-      {tab === 'review' && <ClaudeReviewPanel />}
+      {tab !== 'chat' && reviewKinds && (
+        <ClaudeReviewContext value={reviewKinds[tab]}>
+          <ClaudeReviewPanel key={tab} kind={tab} />
+        </ClaudeReviewContext>
+      )}
 
       {tab === 'chat' && (
         <>
