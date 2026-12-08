@@ -1,7 +1,7 @@
 {
   "name": "pull-review",
   "type": "module",
-  "version": "0.2.22",
+  "version": "0.2.23",
   "private": true,
   "description": "Review GitLab merge requests locally with grouped, beautiful diffs.",
   "bin": {
@@ -62,7 +62,7 @@
     "remark-gfm": "^4.0.1",
     "tsdown": "^0.23.0",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
+    "typescript": "7.1.0-beta",
     "vite": "^8.3.3",
     "vitest": "^5.0.3",
     "vscode-icons-js": "^11.6.1",

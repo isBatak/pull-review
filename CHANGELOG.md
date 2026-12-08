@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.23 (2026-12-02)
+
+- Changed: the project now uses TypeScript 7.1.0-beta.
+
 ## 0.2.22 (2026-12-01)
 
 - New Experimental tab in Settings. Features there are off by default and may change.
